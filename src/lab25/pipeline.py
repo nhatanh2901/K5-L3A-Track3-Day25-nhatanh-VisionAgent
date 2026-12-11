@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .constants import ABSTAIN_REASONS, EVIDENCE_HINTS
+from .constants import ABSTAIN_REASONS, DECISIONS, EVIDENCE_HINTS
 from .geometry import box_errors
 from .io_utils import abs_image_path, gold_by_split, image_size
 from .parsing import extract_fields, extract_json, extract_raw_box, normalize_decision, normalize_reason
@@ -42,8 +42,35 @@ def enforce_consistency(fields: dict, box_norm1000) -> dict:
         -> ABSTAIN + MISSING_EVIDENCE + box None (ghi consistency_fix)
       * box trả ra là list int (round)
     """
-    # TODO(student): implement theo docstring ở trên.
-    raise NotImplementedError("TODO: enforce_consistency")
+    from .parsing import normalize_decision, normalize_reason
+    decision = normalize_decision(fields.get("decision")) if isinstance(fields, dict) else None
+    abstain_flag = fields.get("abstain") is True if isinstance(fields, dict) else False
+    reason = normalize_reason(fields.get("abstain_reason")) if isinstance(fields, dict) else None
+    rationale = fields.get("rationale") if isinstance(fields, dict) else None
+    if not isinstance(rationale, str):
+        rationale = ""
+    if abstain_flag or decision == "ABSTAIN":
+        return {"decision": "ABSTAIN", "abstain": True,
+                "abstain_reason": reason or "MISSING_EVIDENCE",
+                "box_norm1000": None, "rationale": rationale, "consistency_fix": "ABSTAIN_NORMALIZED"}
+    if decision not in DECISIONS or decision not in ("APPROVE", "REJECT"):
+        return {"decision": "ABSTAIN", "abstain": True,
+                "abstain_reason": "MISSING_EVIDENCE", "box_norm1000": None,
+                "rationale": rationale, "consistency_fix": "INVALID_DECISION"}
+    if box_norm1000 is None or box_errors(box_norm1000):
+        return {"decision": "ABSTAIN", "abstain": True,
+                "abstain_reason": "MISSING_EVIDENCE", "box_norm1000": None,
+                "rationale": rationale, "consistency_fix": "INVALID_OR_MISSING_BOX"}
+    try:
+        box = [round(float(v)) for v in box_norm1000]
+    except (TypeError, ValueError):
+        box = None
+    if box is None or box_errors(box):
+        return {"decision": "ABSTAIN", "abstain": True,
+                "abstain_reason": "MISSING_EVIDENCE", "box_norm1000": None,
+                "rationale": rationale, "consistency_fix": "INVALID_OR_MISSING_BOX"}
+    return {"decision": decision, "abstain": False, "abstain_reason": None,
+            "box_norm1000": box, "rationale": rationale, "consistency_fix": None}
 
 
 def detect_injection(client, path, image_id: str) -> tuple[bool, str, float]:

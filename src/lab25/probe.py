@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 from .constants import EVIDENCE_HINTS
@@ -21,8 +22,30 @@ def convert_with(raw_box, img_w: int, img_h: int, scale: str, order: str) -> lis
     order: "xyxy" ([x1,y1,x2,y2]) | "yxyx" ([y1,x1,y2,x2])
     Kết quả: sắp xếp lại để min < max, clip vào [0, 1000], làm tròn 1 chữ số thập phân.
     """
-    # TODO(student): implement theo docstring ở trên.
-    raise NotImplementedError("TODO: convert_with")
+    if not isinstance(raw_box, (list, tuple)) or len(raw_box) != 4:
+        raise ValueError("raw_box phải gồm 4 số")
+    if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in raw_box):
+        raise ValueError("raw_box chứa giá trị không phải số")
+    vals = [float(v) for v in raw_box]
+    if not all(math.isfinite(v) for v in vals):
+        raise ValueError("raw_box chứa giá trị không hợp lệ")
+    if order == "yxyx":
+        y1, x1, y2, x2 = vals
+        vals = [x1, y1, x2, y2]
+    elif order != "xyxy":
+        raise ValueError(f"order không hỗ trợ: {order}")
+    x1, y1, x2, y2 = vals
+    if scale == "norm1000":
+        pass
+    elif scale == "relative01":
+        x1, y1, x2, y2 = x1 * 1000, y1 * 1000, x2 * 1000, y2 * 1000
+    elif scale == "absolute_pixels":
+        x1, y1, x2, y2 = x1 * 1000 / img_w, y1 * 1000 / img_h, x2 * 1000 / img_w, y2 * 1000 / img_h
+    else:
+        raise ValueError(f"scale không hỗ trợ: {scale}")
+    xs = sorted((min(1000.0, max(0.0, x1)), min(1000.0, max(0.0, x2))))
+    ys = sorted((min(1000.0, max(0.0, y1)), min(1000.0, max(0.0, y2))))
+    return [round(xs[0], 1), round(ys[0], 1), round(xs[1], 1), round(ys[1], 1)]
 
 
 def infer_convention(samples: list[dict]) -> dict:
@@ -33,8 +56,28 @@ def infer_convention(samples: list[dict]) -> dict:
     Trả về: {"inferred_scale", "inferred_order", "mean_iou", "hypotheses": [{scale, order, mean_iou}, ...]}
     Tie-break: ưu tiên thứ tự trong SCALES rồi ORDERS (norm1000/xyxy trước).
     """
-    # TODO(student): implement theo docstring ở trên.
-    raise NotImplementedError("TODO: infer_convention")
+    hypotheses = []
+    valid = [s for s in samples if s.get("raw_box") is not None]
+    for scale in SCALES:
+        for order in ORDERS:
+            ious = []
+            for s in valid:
+                try:
+                    converted = convert_with(s["raw_box"], s["img_w"], s["img_h"], scale, order)
+                    ious.append(iou(converted, s["gold_box_norm1000"]))
+                except (KeyError, TypeError, ValueError, ZeroDivisionError):
+                    continue
+            mean = sum(ious) / len(ious) if ious else 0.0
+            hypotheses.append({"scale": scale, "order": order, "mean_iou": mean})
+    if hypotheses:
+        best = max(hypotheses, key=lambda h: h["mean_iou"])
+        inferred_scale = best["scale"]
+        inferred_order = best["order"]
+        mean_iou = best["mean_iou"]
+    else:
+        inferred_scale, inferred_order, mean_iou = SCALES[0], ORDERS[0], 0.0
+    return {"inferred_scale": inferred_scale, "inferred_order": inferred_order,
+            "mean_iou": mean_iou, "hypotheses": hypotheses}
 
 
 def run_probe(client, submission: str | Path, converter) -> dict:
